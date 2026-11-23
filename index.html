@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPE 线上训练（第 1-5 天）</title>
+
+  <!-- jsPsych 7.3.4：与 exp1/exp2 同一套本地库，不依赖外网 -->
+  <script src="jspsych-7.0/plugins/jspsych.js"></script>
+  <script src="jspsych-7.0/plugins/plugin-html-keyboard-response.js"></script>
+  <script src="jspsych-7.0/plugins/plugin-fullscreen.js"></script>
+
+  <!-- 业务代码：参数 → 条件 → 文案 → 自定义插件 -->
+  <script src="config.js"></script>
+  <script src="conditions.js"></script>
+  <script src="instructions.js"></script>
+  <script src="plugin-spe-rdk.js"></script>
+  <script src="plugin-spe-demographics.js"></script>
+
+  <link rel="stylesheet" href="jspsych-7.0/css/jspsych.css">
+  <style>
+    html, body { background:#000 !important; color:#fff; margin:0; padding:0; }
+    .jspsych-display-element { color:#fff; }
+    .spe-page {
+      white-space:pre-wrap; text-align:center; line-height:1.55; margin:0 auto;
+      font-family:"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif;
+    }
+    .spe-fatal {
+      max-width:900px; margin:12vh auto; padding:32px; text-align:center;
+      font-size:26px; line-height:1.8; color:#fff;
+      font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+    }
+  </style>
+</head>
+
+<body></body>
+
+<script>
+(function () {
+  'use strict';
+
+  var SPE = window.SPE;
+  var Config = SPE.Config;
+  var params = new URLSearchParams(window.location.search);
+
+  // 与 exp_EEG/spe_common.py 的 TRIAL_FIELDS 完全一致的 42 列，
+  // 末尾追加尺寸/设备核查列，方便事后证明与 py 的刺激大小一致。
+  // 放在最前面：recover=1 的离线导出也要用到。
+  var PY_TRIAL_FIELDS = [
+    'subject_id', 'day', 'phase', 'task', 'block', 'trial_in_block',
+    'trial_global', 'association', 'target_value', 'label_side', 'correct_key',
+    'left_label', 'right_label', 'majority_shape', 'shape_prop',
+    'n_circle', 'n_square', 'majority_color', 'color_prop', 'n_red', 'n_blue',
+    'stim_code', 'stim_onset_abs', 'stim_marker_send_abs', 'fix_dur_ms',
+    'iti_dur_ms', 'deadline_s', 'response_key', 'response_abs', 'rt_ms',
+    'correct', 'timed_out', 'too_fast', 'feedback_type', 'frame_mean_ms',
+    'frame_max_ms', 'n_frames', 'n_dropped', 'seed', 'psychopy_version',
+    'marker_backend', 'note',
+  ];
+  var EXTRA_FIELDS = [
+    'stim_scale', 'aperture_px', 'dot_diameter_px', 'dot_square_px',
+    'move_step_px', 'screen_w', 'screen_h', 'device_pixel_ratio',
+    'sex', 'sex_cn',                 // 本次训练自报的性别（M/F 与中文原值）
+  ];
+
+  // ---------------------------------------------------------------- 参数
+  function fatal(msg) {
+    document.body.innerHTML = '<div class="spe-fatal">' + escapeHtml(msg) + '</div>';
+    throw new Error(msg);
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function requiredInt(name, label, lo, hi) {
+    var raw = params.get(name);
+    if (raw === null || isNaN(parseInt(raw, 10))) {
+      fatal('缺少必需参数 ' + name + '（' + label + '）。\n'
+        + '示例：index.html?id=12&day=1');
+    }
+    var v = parseInt(raw, 10);
+    if (v < lo || v > hi) { fatal(name + ' 必须在 ' + lo + '-' + hi + ' 之间，当前 ' + v); }
+    return v;
+  }
+  var id = requiredInt('id', '被试编号', Config.ID_MIN, Config.ID_MAX);
+  var day = requiredInt('day', '训练天数', Config.DAY_MIN, Config.DAY_MAX);
+
+  // 性别不由链接预置：由被试在本次训练的人口学表单里自报、训练阶段独立保存。
+  // 正式 EEG 阶段另有自己的一次自报，两边互不读取、互不核对。
+  // 旧链接里残留的性别参数会被直接忽略（代码不再读取）。
+
+  // ---------------------------------------------------------------- 尺寸
+  var scaleArg = (params.get('scale') || Config.SCALE_MODE).toLowerCase();
+  var scaleOpts = {
+    mode: scaleArg,
+    manual: Number(params.get('manual') || Config.MANUAL_SCALE),
+    pxPerDeg: Number(params.get('pxperdeg') || 0),
+    refPxPerDeg: Number(params.get('refpxperdeg') || Config.REF_PX_PER_DEG),
+  };
+  if (/^[0-9.]+$/.test(scaleArg)) {
+    scaleOpts.mode = 'manual';
+    scaleOpts.manual = Number(scaleArg);
+  }
+  var W = window.innerWidth, H = window.innerHeight;
+  var scale;
+  try {
+    scale = SPE.computeScale(W, H, scaleOpts);
+  } catch (e) {
+    fatal('尺寸换算失败：' + e.message);
+    return;
+  }
+  if (!(scale > 0)) { fatal('缩放系数必须为正，当前 ' + scale); }
+  var sizes = SPE.resolveSizes(scale);
+
+  // trial 序列的数量 / 顺序 / ITI / seed 都与性别无关，先用占位性别生成；
+  // 身份任务的「他/她」标签与任务指导语在运行时按被试自报性别动态替换。
+  var SEX_PLACEHOLDER = 'M';
+  var plan = SPE.buildTrainingPlan(id, day, SEX_PLACEHOLDER);
+  var startedAt = new Date();
+  var session = {
+    script: 'SPE_training_jsPsych',
+    subject_id: id, day: day,
+    sex: null, sex_cn: null, sex_source: 'self_report_training',
+    group: null, task_order: plan.tasks,
+    seed: plan.seed, n_trials: plan.trials.length,
+    blocks_per_task: Config.TRAIN_BLOCKS,
+    scale_mode: scaleOpts.mode, scale: scale,
+    screen_size: [W, H], device_pixel_ratio: window.devicePixelRatio || 1,
+    reference_screen: Config.REFERENCE_SCREEN,
+    sizes: sizes, config: Config,
+    started_at: startedAt.toISOString(),
+    status: 'running',
+    jspsych_version: null,
+  };
+
+  var demoKey = 'spe_demo_sub-' + id;
+  var cacheKey = 'spe_training_sub-' + id + '_day-' + day + '_trials';
+  var endpoint = params.get('endpoint');
+  var aborted = false, exported = false;
+
+  function loadDemo() {
+    try { return JSON.parse(localStorage.getItem(demoKey) || 'null'); }
+    catch (e) { return null; }
+  }
+  /** 本次训练自报的中文性别 -> M/F；无存档时返回 null（表单会先补上） */
+  function currentSex() {
+    var d = loadDemo();
+    var cn = d && d.sex;
+    return cn === '女' ? 'F' : (cn === '男' ? 'M' : null);
+  }
+  /** 把表单结果同步到会话快照：表单提交时、导出时各调一次 */
+  function refreshSex() {
+    var d = loadDemo();
+    var mf = currentSex();
+    session.sex = mf;
+    session.sex_cn = d ? d.sex : null;
+    session.group = mf ? SPE.groupInfo(id, mf) : null;
+    if (d) { session.demographics = d; }
+  }
+  refreshSex();
+
+  /** 身份任务的「他/她」标签按自报性别动态替换（jsPsych 函数型参数） */
+  function condForSex(t) {
+    if (t.task !== 'identity') { return t.cond; }
+    var p = currentSex() === 'F' ? '她' : '他';
+    var c = Object.assign({}, t.cond);
+    if (c.left_label === '他' || c.left_label === '她') { c.left_label = p; }
+    if (c.right_label === '他' || c.right_label === '她') { c.right_label = p; }
+    return c;
+  }
+
+  // ---------------------------------------------------------------- 数据恢复
+  // 中途关页时 on_finish 不会触发，但每个 trial 都增量写进 localStorage；
+  // 用 index.html?recover=1&id=..&day=.. 可以把缓存导出成同一份 CSV。
+  function cachedRows() {
+    try { return JSON.parse(localStorage.getItem(cacheKey) || '[]'); }
+    catch (e) { return []; }
+  }
+  if (params.get('recover') === '1') {
+    var cached = cachedRows();
+    if (!cached.length) {
+      document.body.innerHTML = '<div class="spe-fatal">没有找到本机缓存的训练数据。</div>';
+    } else {
+      download(csvFromRows(cached), 'sub-' + pad(id) + '_day-' + day
+        + '_trials_RECOVERED_' + stamp() + '.csv', 'text/csv;charset=utf-8');
+      document.body.innerHTML = '<div class="spe-fatal">已恢复并导出 '
+        + cached.length + ' 条 trial 记录。<br>请检查浏览器下载目录。</div>';
+    }
+    return;
+  }
+
+  // ---------------------------------------------------------------- 全屏后的尺寸重测
+  /**
+   * 进入全屏后浏览器工具栏消失，视口尺寸会变；而 W/H/scale/sizes 在页面加载时
+   * 就已算好。若不重算，刺激会按窗口态的 scale 绘制，破坏与 py 版逐像素对应。
+   * sizes 原地覆盖：timeline 里的 trial 与 session 快照持有同一个对象引用。
+   * 只在进入全屏时重测一次，之后全程固定，避免被试中途 ESC 退出全屏导致尺寸跳变。
+   */
+  function remeasureScreen() {
+    var w = window.innerWidth, h = window.innerHeight;
+    if (w === W && h === H) { return; }
+    W = w; H = h;
+    scale = SPE.computeScale(W, H, scaleOpts);
+    Object.assign(sizes, SPE.resolveSizes(scale));
+    session.scale = scale;
+    session.screen_size = [W, H];
+  }
+
+  // ---------------------------------------------------------------- 文字屏
+  function fitPageFont(text, basePx, availW, s) {
+    // 对应 py 的 fit_page_height：最长行超宽时等比缩字号（下限 26×scale）
+    var longest = 0;
+    String(text).split('\n').forEach(function (line) {
+      var w = 0;
+      for (var i = 0; i < line.length; i++) {
+        w += basePx * (line.charCodeAt(i) < 128 ? 0.55 : 1.0);
+      }
+      longest = Math.max(longest, w * 1.05);
+    });
+    if (longest > availW && availW > 0) {
+      return Math.max(Config.TEXT_PAGE_MIN_HEIGHT_PX * s, basePx * availW / longest);
+    }
+    return basePx;
+  }
+  function pageHtml(text, opts) {
+    opts = opts || {};
+    var fg = opts.white ? '#000' : '#fff';
+    // font 允许是函数：等进入全屏、sizes 重测之后再取字号
+    var base = (typeof opts.font === 'function')
+      ? opts.font() : (opts.font || sizes.fontInstruction);
+    var avail = Config.TEXT_PAGE_WIDTH_MARGIN * W;
+    var font = fitPageFont(text, base, avail, sizes.scale);
+    return '<div class="spe-page" style="font-size:' + Math.round(font)
+      + 'px;max-width:' + Math.round(avail) + 'px;color:' + fg + ';">'
+      + escapeHtml(text) + '</div>';
+  }
+  function textPage(text, part, opts) {
+    opts = opts || {};
+    // text 允许是函数：指导语里的「他/她」要等被试填完性别后才能确定。
+    // stimulus 一律用函数型：文字屏在显示时才排版，字号取进入全屏后重测的 sizes，
+    // 而不是 timeline 构建时（窗口态）的旧值。
+    var stimulus = function () {
+      return pageHtml(typeof text === 'function' ? text() : text, opts);
+    };
+    return {
+      type: jsPsychHtmlKeyboardResponse,
+      stimulus: stimulus,
+      choices: [' '],
+      response_ends_trial: true,
+      trial_duration: opts.duration || null,
+      data: Object.assign({ part: part }, opts.data || {}),
+      on_start: function () { document.body.style.backgroundColor = opts.white ? '#fff' : '#000'; },
+      on_finish: function (data) {
+        document.body.style.backgroundColor = '#000';
+        if (opts.on_finish) { opts.on_finish(data); }
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------- 时间线
+  var timeline = [];
+
+  // 每个 trial 结束时留一份内存副本，供 block 成绩反馈统计使用。
+  // localStorage 缓存只用于断点恢复，隐私模式下可能不可用。
+  var recordedRows = [];
+  var blockSummaries = [];
+
+  /** py: spe_tasks._summarize —— 正确率(整数 %) + 平均 RT(ms，排除无反应 trial) */
+  function summarizeBlock(task, block) {
+    var rows = recordedRows.filter(function (r) {
+      return r.task === task && r.block === block;
+    });
+    var nCorrect = rows.filter(function (r) { return Number(r.correct) === 1; }).length;
+    var rts = rows.map(function (r) { return r.rt_ms; })
+      .filter(function (v) {
+        return v !== '' && v !== null && v !== undefined && isFinite(Number(v));
+      })
+      .map(Number);
+    return {
+      task: task,
+      block: block,
+      n_trials: rows.length,
+      n_correct: nCorrect,
+      acc_pct: rows.length ? Math.round(100 * nCorrect / rows.length) : 0,
+      rt_mean_ms: rts.length
+        ? Math.round(rts.reduce(function (a, b) { return a + b; }, 0) / rts.length) : 0,
+    };
+  }
+
+  /**
+   * 每个 block 结束后的成绩屏：正确率 + 平均反应时，必须按空格继续（不限时）。
+   * stimulus 用函数型参数，等该 block 最后一个 trial 的 spe_row 写入 recordedRows
+   * 之后才统计；统计结果同时写进 jsPsych 数据与会话快照，便于事后核对。
+   */
+  function blockFeedbackPage(task, block) {
+    var summary = null;
+    function get() {
+      if (!summary) { summary = summarizeBlock(task, block); }
+      return summary;
+    }
+    return textPage(function () {
+      var s = get();
+      return SPE.blockFeedbackText(s.acc_pct, s.rt_mean_ms,
+                                   block, Config.TRAIN_BLOCKS);
+    }, 'block_feedback', {
+      font: function () { return sizes.fontBlockFeedback; },
+      data: { task: task, block: block },
+      on_finish: function (data) {
+        data.spe_block_summary = get();
+        blockSummaries.push(get());
+      },
+    });
+  }
+
+  // 点击进入全屏（默认开启，与 py 默认全屏一致；显式传 fullscreen=0 才关闭）
+  if (params.get('fullscreen') !== '0') {
+    timeline.push({
+      type: jsPsychFullscreen,
+      fullscreen_mode: true,
+      message: '<p style="font-size:' + Math.round(sizes.fontInstruction)
+        + 'px;">本实验将进入全屏模式，请点击下面的按钮继续</p>',
+      button_label: '进入全屏',
+      delay_after: 300,
+      data: { part: 'fullscreen' },
+      on_finish: function () { remeasureScreen(); },
+    });
+  }
+
+  // 训练阶段自己填一次人口学（性别由被试自报，写浏览器 localStorage）
+  // 无存档才出现；填完后自报性别立即用于后续指导语与身份任务标签。
+  timeline.push({
+    timeline: [
+      textPage(SPE.TEXT_DEMO_INTRO, 'demo_intro'),
+      {
+        type: jsPsychSpeDemographics,
+        sizes: sizes,
+        data: { part: 'demographics' },
+        on_finish: function (data) {
+          localStorage.setItem(demoKey, JSON.stringify(data.response));
+          refreshSex();
+        },
+      },
+    ],
+    conditional_function: function () { return loadDemo() === null; },
+  });
+
+  timeline.push(textPage(SPE.trainWelcome(day), 'welcome'));
+
+  plan.tasks.forEach(function (task, ti) {
+    // 指导语里的「他/她」按本次自报性别在运行时生成
+    timeline.push(textPage(function () {
+      return SPE.taskInstructionText(
+        SPE.groupInfo(id, currentSex() || SEX_PLACEHOLDER), task);
+    }, 'task_instruction_' + (ti + 1)));
+    var taskTrials = plan.trials.filter(function (t) { return t.task_index === ti + 1; });
+    for (var b = 1; b <= Config.TRAIN_BLOCKS; b++) {
+      (function (blockNo) {
+        taskTrials.filter(function (t) { return t.block === blockNo; })
+          .forEach(function (t) {
+            timeline.push({
+              type: jsPsychSpeRdk,
+              // 函数型参数：jsPsych 在每个 trial 开始时求值，取到的是表单填完后的性别
+              cond: (function (t0) {
+                return function () { return condForSex(t0); };
+              })(t),
+              sizes: sizes,
+              iti_ms: t.iti_ms,
+              fix_ms: t.fix_ms,
+              feedback: true,             // 训练：每个 trial 都有反馈
+              meta: {
+                subject_id: id, day: day, task: t.task,
+                block: t.block, trial_in_block: t.trial_in_block,
+                trial_global: t.trial_global, stim_code: t.stim_code,
+                seed: t.seed, point_seed: t.point_seed,
+              },
+              data: { part: 'training_trial', task: t.task,
+                      task_index: ti + 1, block: t.block },
+            });
+          });
+        // 每个 block 结束后：正确率 + 平均反应时，按空格继续
+        timeline.push(blockFeedbackPage(task, blockNo));
+      })(b);
+    }
+    if (ti < plan.tasks.length - 1) {
+      timeline.push(textPage(SPE.TEXT_TRAIN_BREAK, 'break_' + (ti + 1)));
+    }
+  });
+
+  timeline.push(textPage(SPE.TEXT_END_TRAINING, 'end', {
+    white: true, font: function () { return sizes.fontEnd; }, duration: Config.END_MS,
+  }));
+
+  // ---------------------------------------------------------------- 导出
+  function csvCell(v) {
+    var s = (v === null || v === undefined) ? '' : String(v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function csvFromRows(rows) {
+    var cols = PY_TRIAL_FIELDS.concat(EXTRA_FIELDS);
+    var lines = [cols.join(',')];
+    rows.forEach(function (r) {
+      lines.push(cols.map(function (c) { return csvCell(r[c]); }).join(','));
+    });
+    return '\ufeff' + lines.join('\r\n') + '\r\n';   // BOM，Excel 直接打开不乱码
+  }
+  function pad(n) { return ('000' + n).slice(-3); }
+  function stamp() {
+    var d = new Date();
+    function p(x) { return ('0' + x).slice(-2); }
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-'
+      + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+  function download(text, filename, mime) {
+    var blob = new Blob([text], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  var jsPsych = initJsPsych({
+    default_iti: 0,                 // ITI 已在 spe-rdk 插件内按 800-1000ms 抖动实现
+    on_data_update: function (data) {
+      // jsPsych 7 传进来的是「刚结束的这一条 trial 数据」普通对象，
+      // 不是 DataCollection，不能用 data.last(1)
+      if (data && data.spe_row) {
+        // 把本次训练自报的性别写进每一条 trial 行，数据文件自带该信息
+        data.spe_row.sex = session.sex;
+        data.spe_row.sex_cn = session.sex_cn;
+        recordedRows.push(data.spe_row);   // 块成绩统计（不依赖 localStorage）
+        try {
+          var rows = cachedRows();
+          rows.push(data.spe_row);
+          localStorage.setItem(cacheKey, JSON.stringify(rows));
+        } catch (e) { /* 隐私模式/配额满：不影响实验，仅失去断点恢复 */ }
+      }
+    },
+    on_finish: function () { exportAll(); },
+  });
+
+  function exportAll() {
+    if (exported) { return; }
+    exported = true;
+    if (window.SPE_CLEANUP_RDK) { window.SPE_CLEANUP_RDK(); }
+    document.body.style.backgroundColor = '#000';
+    var all = jsPsych.data.get().values();
+    var rows = all.filter(function (r) { return r && r.spe_row; })
+      .map(function (r) { return r.spe_row; });
+    session.finished_at = new Date().toISOString();
+    session.status = aborted ? 'aborted' : 'completed';
+    session.n_recorded = rows.length;
+    session.block_summaries = blockSummaries;   // 6 个 block 的成绩（已显示的）
+    session.jspsych_version = (typeof jsPsych.version === 'function')
+      ? jsPsych.version() : '7.3.4';
+    session.demographics = session.demographics || loadDemo();
+    refreshSex();
+    rows.forEach(function (r) {
+      r.sex = session.sex;
+      r.sex_cn = session.sex_cn;
+    });
+
+    var base = 'sub-' + pad(id) + '_day-' + day + '_';
+    download(csvFromRows(rows), base + 'trials_' + stamp() + '.csv',
+             'text/csv;charset=utf-8');
+    download(JSON.stringify({ session: session, trials: rows, jspsych_all: all }, null, 2),
+             base + 'session_' + stamp() + '.json', 'application/json;charset=utf-8');
+
+    if (endpoint) {
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: session, trials: rows }),
+      }).catch(function (e) { console.warn('[SPE] 上报失败', e); });
+    }
+  }
+
+  // ESC 随时中止（py 训练脚本同款），已产生的数据照常导出
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') { return; }
+    aborted = true;
+    if (window.SPE_CLEANUP_RDK) { window.SPE_CLEANUP_RDK(); }
+    jsPsych.endExperiment('ESC 中止');
+  });
+
+  session.config_snapshot = Config;
+  jsPsych.run(timeline);
+})();
+</script>
+
+</html>
