@@ -68,6 +68,30 @@
       + endLine;
   }
 
+  /**
+   * 匹配任务指导语（实验3 的学习阶段，沿用当前点阵插件）。
+   * 判断「散点图的多数特征与下方文字标签是否匹配」：匹配按 F，不匹配按 J。
+   * 「他/她」按本次自报性别动态生成，与身份任务同一口径。
+   */
+  function matchInstructionText(group) {
+    var p = group.pronoun;
+    var names = featNames(group);
+    var line1 = group.assoc_dim === 'shape'
+      ? ('大多数点为' + names[0] + '代表您自己，为' + names[1] + '代表他人。')
+      : ('整体颜色为' + names[0] + '代表您自己，为' + names[1] + '代表他人。');
+    var dim = group.assoc_dim === 'shape' ? '形状' : '颜色';
+    return '接下来是：匹配任务\n'
+      + '屏幕上会呈现运动的彩色圆点，\n'
+      + line1 + '\n'
+      + '散点图下方会显示"我"或"' + p + '"的文字标签。\n'
+      + '您需要判断散点图的主要' + dim + '与文字标签是否匹配\n'
+      + '- 若匹配（如多数为自我特征且标签为"我"），请按 F 键\n'
+      + '- 若不匹配，请按 J 键\n'
+      + '请尽可能又快又准地做出反应\n'
+      + '每个试次结束后都会显示判断正确与否\n'
+      + '请按下空格键开始';
+  }
+
   /** py: task_instruction_text(..., training=True) */
   function taskInstructionText(group, task) {
     var body;
@@ -82,8 +106,13 @@
   }
 
   function trainWelcome(day) {
+    var scope = day === 1
+      ? '今天的训练先完成匹配任务，再完成三项选择任务，每项任务结束后都可以休息。'
+      : (day >= 2
+        ? '今天的训练只包含匹配任务，共三组，完成后即可结束。'
+        : '今天的训练只包含匹配任务，完成后即可结束。');
     return '欢迎参加本次训练（第 ' + day + ' 天）\n'
-      + '今天的训练包含三项任务，每项任务结束后都可以休息。\n'
+      + scope + '\n'
       + '请认真完成每一个判断，每个试次结束后都会显示判断正确与否。\n'
       + '请按空格键开始';
   }
@@ -100,12 +129,14 @@
   var TEXT_DEMO_INTRO = '实验开始前，请先填写基本信息\n\n请按空格键开始填写';
   var TEXT_TRAIN_BREAK = '本任务已完成！\n'
     + '请稍作休息，准备好后按空格键继续下一项任务';
-  var TEXT_END_TRAINING = '您已完成今天的训练，按下空格或 5 秒后自动退出';
+  // 线上训练结束屏：数据已在进入本屏时导出，故提示下载完数据后关闭页面。
+  var TEXT_END_TRAINING = '今天的训练结束，请下载完数据后关闭页面';
 
   Object.assign(SPE, {
     featNames: featNames,
     judgedDimension: judgedDimension,
     taskTitle: taskTitle,
+    matchInstructionText: matchInstructionText,
     taskInstructionText: taskInstructionText,
     trainWelcome: trainWelcome,
     blockFeedbackText: blockFeedbackText,

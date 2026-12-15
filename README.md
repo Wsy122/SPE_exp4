@@ -1,9 +1,10 @@
 # SPE 线上训练（jsPsych 版）
 
 第 1–5 天线上训练的浏览器版本，用来替换 `../exp_EEG/SPE_training.py`（PsychoPy）。
-**trial 总数、条件配比、每 trial 时序与指导语保持不变**，刺激尺寸与 py 版按像素逐一对应；
-唯一新增的流程差异是每任务拆成 **2 个 block**、每块结束显示该组正确率与平均反应时
-（见「流程与 trial 数量」）。参考了 `../exp1/`、`../exp2/` 的 jsPsych 7 组织方式
+**每 trial 时序、刺激尺寸与指导语保持不变**，刺激尺寸与 py 版按像素逐一对应；
+流程差异见「流程与 trial 数量」：第 1 天改为匹配任务 + 3 个选择任务，
+第 1 天 2 组匹配、第 2-5 天 3 组匹配，每任务拆 block 且每块结束显示该组正确率与平均反应时，
+RT > 3 s 反馈「太慢!」。参考了 `../exp1/`、`../exp2/` 的 jsPsych 7 组织方式
 （本地库、`index.html` 三段式脚本、URL 传参、数据本地下载），但刺激插件是重新实现的
 （原因见下文）。
 
@@ -19,7 +20,7 @@
 exp_training_jspsych/
 ├── index.html                      主页面：参数、timeline、数据导出
 ├── config.js                       参数镜像 exp_EEG/spe_logic.py 的 Config
-├── conditions.js                   分组 / 拉丁方顺序 / 8 格条件 / 2 block / 312 trial 序列
+├── conditions.js                   分组 / 拉丁方顺序 / 匹配 4 格 + 选择 8 格 / 2 block / 按天试次序列
 ├── instructions.js                 指导语文案（逐字取自 spe_tasks.py）+ 块反馈文案（取自 spe_common.py）
 ├── plugin-spe-rdk.js               自定义 RDK 插件：点阵 + ITI/注视/反应/反馈
 ├── plugin-spe-demographics.js      自定义人口学表单插件
@@ -80,16 +81,38 @@ python -m http.server 8000
 | 每任务 trial | 8 格条件 × 13 遍（每遍独立洗牌）= **104** | **104，完全一样**，但拆成 2 个 block 各 52 |
 | 任务内分块 | 单 block（`ctx.block = 1`），104 trial 连续跑完 | **2 个 block 各 52 trial**：8 格按 6/7 交叉平衡（第一块拿 7 次的 4 格，第二块补到 7 次），每格仍 13 遍、每块 self/other 各 26 |
 | 块反馈 | 无（只有每个 trial 的对错反馈） | **每个 block 结束显示「本组测试，正确率 X%，平均反应时 Y 毫秒」+ 已完成 1/2 或 2/2，必须按空格继续**；正确率 = 该块 52 条 `correct` 的均值取整，平均 RT = `rt_ms` 均值取整（排除无反应），口径同 py 的 `_summarize` |
-| 每 trial | ITI 800–1000 ms → 注视点 400–600 ms + 200 ms 按键静默 → 刺激（F/J，不限时）→ 500 ms 反馈 | 完全一样（都在 `plugin-spe-rdk.js` 一个 trial 内完成） |
-| 难度 | 固定 形状多数 0.70 / 颜色多数 0.53，无自适应 | 一样 |
+| 每 trial | ITI 800–1000 ms → 注视点 400–600 ms + 200 ms 按键静默 → 刺激（F/J，不限时）→ 500 ms 反馈 | 完全一样（都在 `plugin-spe-rdk.js` 一个 trial 内完成）；**RT > 3000 ms 反馈「太慢!」**（不限时，仍记录完整 RT 与对错） |
+| 难度 | 固定 形状多数 0.65 / 颜色多数 0.55，无自适应 | **完全一样：匹配与 3 个选择任务统一 0.65 / 0.55**，全程固定、无自适应 |
 | 任务间 | 前两个任务后自定节奏休息屏（按空格继续） | 一样（排在该任务第 2 个 block 的反馈屏之后） |
-| 结束屏 | 白底黑字，空格或 5 秒自动退出 | 一样 |
-| **总 trial 数** | **312 / 天**（3×104），5 天共 1560 | **312 / 天** |
+| 结束屏 | 白底黑字，空格或 5 秒自动退出 | 文案改为「今天的训练结束，请下载完数据后关闭页面」；**进入该屏即导出 CSV/JSON**，屏幕停留 5 s 或按空格结束 |
+| **总 trial 数** | **312 / 天**（3×104），5 天共 1560 | **第 1 天 416**（匹配 2 组 104 + 3 选择各 104）；**第 2-5 天 156**（匹配 3 组） |
+
+### 本版相对 py / 旧版训练的流程改动（本次）
+
+按实验要求，训练呈现改为与实验 3（`SPE_RDM_TaskGoal/1_Procedure/JsPsych`）一致的任务结构，
+但刺激与数据口径仍沿用本目录的 `plugin-spe-rdk.js`（混合圆/方点阵，与正式 EEG 一致）：
+
+- **第 1 天**：先做**匹配任务**，再做原来的 3 个选择任务（identity / relevant / irrelevant，
+  顺序仍按 `(ID-1 + day-1) % 6` 拉丁方轮换）。共 4 任务 × 2 block × 52 = **416 trial**。
+- **第 2-5 天**：**只做匹配任务，完成 3 组**，3 × 52 = **156 trial / 天**
+  （`MATCH_BLOCKS_DAY2_5`；块反馈屏显示「已完成第 X/3 组」，欢迎屏也注明「共三组」）。
+- **匹配任务**：实验 3 的学习阶段——看散点图多数特征（关联维度）与下方单一文字标签
+  「我 / 他(她)」是否匹配，**F = 匹配、J = 不匹配**；标签居中显示一个，不分左右侧。
+  每个 trial 后有对错反馈，每个 block 后有正确率+平均反应时反馈屏；**没有 90% 准确率门槛**
+  （实验 3 的达标循环被去掉）。
+- **匹配条件 4 格** = 多数特征归属（self / other）× 标签（我 / 他），每格每块 13 遍 = 52 / 组；
+  无关维度多数固定，不额外产生格子。刺激码用 **200/202/204/206**，与选择任务的 100-123 区分。
+  多数比例与选择任务统一为**形状 0.65 / 颜色 0.55**（`MATCH_SHAPE_PROP` /
+  `MATCH_COLOR_PROP`，当前与 `TRAIN_SHAPE_PROP` / `TRAIN_COLOR_PROP` 取值相同）；
+  全程固定、不做个体化阈值校准。
+- 3 个选择任务保持原样：8 格 × 13 遍 = 104 / 任务，2 block 各 52（6/7 交叉平衡）。
 | ESC | 随时中止，已产生数据落盘 | 随时中止，照样导出已产生数据 |
 
 `verify_training.js` 会对 6 个 ID × 2 性别 × 5 天共 60 组计划逐一验证：
-312 trial、每任务 2×52、每格 13、每块 self/other 各 26、身份任务整体自我/他人各 52、
-`trial_in_block` 1–52 连续、刺激码 100–123、ITI/注视点抖动落在区间内；
+第 1 天 416 trial（匹配 2 组+3 选择）、第 2-5 天 156（匹配 3 组），匹配排第一；
+每块 52、选择每格 13 / 匹配每格 13×组数、每块 self/other 各 26、`trial_in_block` 1–52 连续；
+匹配 4 格的 F/J 与 match 规则、单一标签、刺激码 200–206、无准确率门槛；
+选择任务刺激码 100–123、身份任务整体自我/他人各 52、ITI/注视点抖动落在区间内；
 另外验证块反馈屏的统计口径、文案来源、交互方式与 CSV `block` 列的取值来源。
 
 ## 刺激尺寸一致性（重点）
@@ -148,14 +171,16 @@ py 版 `visual.Window(size=(1920,1080), units="pix")`，所以下面这些数值
   `TRIAL_FIELDS` **完全一致**（`rt_ms`、`correct`、`association`、`task`、条件字段、
   `stim_code`、帧统计等），后面追加 10 列核查列（8 列尺寸 + **`sex`（M/F）与
   `sex_cn`（男/女）**，即本次训练自报的性别）；UTF-8 BOM，Excel 可直接打开。
-  `block` 现在取 **1 / 2**（每任务两块，`trial_in_block` 各 1–52）；列名和顺序完全没变，
+  `block` 在选择任务与第 1 天匹配中取 **1 / 2**，第 2-5 天匹配取 **1 / 2 / 3**
+  （每块 52 trial，`trial_in_block` 各 1–52）；列名和顺序完全没变，
   仍可与 py 版 `data/training/sub-XXX_day-N_trials_*.csv` 合并，但合并分析时要按
   `phase` / `block` 语义区分（py 训练数据的 `block` 恒为 1）。
 - `sub-012_day-1_session_<时间戳>.json`：会话快照（分组、任务顺序、seed、scale、
   屏幕、完整 config、人口学、`sex` / `sex_cn` / `sex_source: self_report_training`、
-  status、jsPsych 原始轨迹），另新增 `blocks_per_task: 2` 与
-  **`block_summaries`**：6 条已显示的块成绩 `{task, block, n_trials, n_correct,
-  acc_pct, rt_mean_ms}`；每条反馈屏在 jsPsych 原始轨迹里也带
+  status、jsPsych 原始轨迹），另新增 `blocks_per_task: 2`、
+  `match_blocks_today`（第 1 天为 2、第 2-5 天为 3）与
+  **`block_summaries`**：已显示的组成绩 `{task, block, n_trials, n_correct,
+  acc_pct, rt_mean_ms}`（第 1 天 8 条、第 2-5 天 3 条）；每条反馈屏在 jsPsych 原始轨迹里也带
   `spe_block_summary`（`part: 'block_feedback'`）。
 
 另外：每个 trial 完成时都会增量写入 `localStorage`（每行都带自报性别），中途关页
@@ -179,25 +204,27 @@ node verify_training.js
 ```
 
 会检查：所有 JS（含 `index.html` 内联脚本）语法、HTML 引用的文件存在、
-`config.js` 与 py 常量逐项相等、60 组被试计划的 trial 数与条件配比（含 2×52 分块）、
-**每任务 2 个块反馈屏的统计口径 / 文案 / 按空格继续 / CSV `block` 列来源**、
+`config.js` 与 py 常量逐项相等（含 `TOO_SLOW_MS`）、60 组被试计划的 trial 数与条件配比
+（含 2×52 分块、第 2-5 天 3 组）、**RT > 3 s 的「太慢」反馈口径与 EEG 正式实验一致**、
+**每任务块反馈屏的统计口径 / 文案 / 按空格继续 / CSV `block` 列来源**、
 **默认进入全屏（`fullscreen=0` 才关）与全屏后重测 `scale` / `sizes`**、
 指导语文案取自 py、尺寸换算（1920×1080 上 scale=1、auto/none/manual/deg 四种模式），
 以及**两阶段性别各自填写 / 各自保存**（链接不再预置性别、自报值决定「他/她」标签、
-CSV/JSON 各自落盘、py 正式阶段不再读取训练期文件）。共 **87 项**，任一项不一致返回
+CSV/JSON 各自落盘、py 正式阶段不再读取训练期文件）。共 **96 项**，任一项不一致返回
 退出码 1。改了 `spe_logic.py` 或 `config.js` 后请重跑。
 
 浏览器里建议再用 `?id=1&day=1` 手动走一遍开头（**先确认第一屏「进入全屏」能点、
 点完确实全屏**，再看指导语无裁切、圆点外无方框、
 F/J 能反应、反馈一行、跑完 52 个试次后出现块反馈屏且数字合理、按空格才继续、第 2 块
 同样有反馈、ESC 能中止并下载数据），然后核对 `session_*.json` 里的
-`n_recorded` 是否为 312、`block_summaries` 是否为 6 条、`sex` 是否与表单一致。
+`n_recorded` 是否为 416（第 1 天）/ 156（第 2-5 天）、
+`block_summaries` 是否为 8 / 3 条、`sex` 是否与表单一致。
 **直接双击/预览 `index.html` 不带参数时，页面会显示参数缺失提示，这是预期行为**，
 必须带 `id` / `day` 两个参数。
 
 本次 2-block 改动后用 headless Chrome 跑过运行时冒烟（虚拟时钟加速 timeline、
-自动投喂空格 / F 键）：`id=12&day=1` 生成 3 任务 × 2 block × 52 = 312 trial，
-**6 个块反馈屏按 1/2 → 2/2 的顺序依次出现**，文案格式与统计数字均正确、
+自动投喂空格 / F 键）：`id=12&day=1` 生成 4 任务 × 2 block × 52 = 416 trial，
+**8 个块反馈屏按 1/2 → 2/2 的顺序依次出现**，文案格式与统计数字均正确、
 按空格才继续，控制台无 JS 异常。加速时钟下 RT 只有几毫秒，是测试产物而非真实反应时。
 
 默认全屏改动后又跑过一次 headless Chrome 冒烟：`id=12&day=1` 第一屏为
@@ -214,7 +241,8 @@ F/J 能反应、反馈一行、跑完 52 个试次后出现块反馈屏且数字
 1. **训练分块与块反馈（本版新增流程）**：py 训练脚本 `run_training_session` 每任务仍是
    单个 104 trial 的 block（`ctx.block = 1`），也不给块反馈；本版用 6/7 交叉平衡拆成
    **2 个 52 trial 的 block**，每块结束显示该组正确率与平均反应时、按空格继续。
-   因此 CSV 的 `block` 列为 1/2、`trial_in_block` 为 1–52，与 py 训练数据合并时要按
+   因此 CSV 的 `block` 列为 1/2（第 2-5 天匹配为 1/2/3）、`trial_in_block` 为 1–52，
+   与 py 训练数据合并时要按
    `phase` / `block` 语义区分。正式 EEG 阶段本来就是每任务 2 block（各 64 trial），
    但那是另一套流程，不要与训练分块混为一谈。
 2. **随机数实现**：py 用 `random.Random(seed)` / `numpy.default_rng(seed)`，本版用
@@ -226,7 +254,7 @@ F/J 能反应、反馈一行、跑完 52 个试次后出现块反馈屏且数字
    在实验室机器上先用 `?id=1&day=1` 确认中文不出现方块。
 5. **无 EEG marker**：训练本来就不记录 EEG，`stim_code` 仍按同一公式写入 CSV 便于对齐。
 6. **无 Debug 缩减模式**：py 的 `Debug=Y` 会把每任务缩到 8 trial；线上版始终跑完整
-   312 trial（被试版本不应缩短训练）。
+   416（第 1 天）/ 156（第 2-5 天）trial（被试版本不应缩短训练）。
 7. **指导语换行**：py 用 `fit_page_height` 缩字号防止中文长句裁切，浏览器用
    `max-width:90%` + `white-space:pre-wrap` 自动折行，并保留同款缩字号估算；
    块反馈屏同样走这套缩字号估算，46 px 起、下限 26×scale。

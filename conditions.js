@@ -10,8 +10,9 @@
  * 与 py 不同，但分组规则、条件格数、每格重复数、任务顺序与 trial 总数完全一致。
  *
  * 线上训练另有一处流程差异：每任务拆成 TRAIN_BLOCKS = 2 个 block（各 52 trial），
- * 每个 block 结束显示该组正确率与平均反应时。拆分采用 6/7 交叉平衡，
- * 因此每格仍是 13 遍、每任务 104 trial、每天 312 trial 均不变（见 blockCounts）。
+ * 每个 block 结束显示该组正确率与平均反应时。选择任务用 6/7 交叉平衡（每格 13 遍）；
+ * 匹配任务 4 格各 13/块。第 1 天先匹配再 3 选择 = 416 trial（匹配 2 组），
+ * 第 2-5 天仅匹配 3 组 = 156 trial（见 blockCounts / buildTrainingPlan）。
  */
 (function (root) {
   'use strict';
@@ -145,12 +146,56 @@
                                          shapeProp, colorProp);
   }
 
+  /**
+   * 匹配任务条件（实验3的 perceptual matching task，沿用当前混合点阵插件）：
+   *   多数特征归属(2: self/other) × 下方单一文字标签(2: 我/他) = 4 格。
+   * 判断「多数特征是否与标签匹配」：self+我 / other+他 → 匹配(F)；其余 → 不匹配(J)。
+   * 多数比例取 MATCH_SHAPE_PROP/MATCH_COLOR_PROP（当前与选择任务统一为 0.65/0.55）；
+   * 无关维度固定多数色/形，不产生额外格子。
+   * 标签先用占位「他」，运行时由 index.html 的 condForSex 按自报性别换成「她」。
+   */
+  function buildMatchConditions(group, shapeProp, colorProp) {
+    var conds = [];
+    var isShape = group.assoc_dim === 'shape';
+    [['self', group.self_feat], ['other', group.other_feat]].forEach(function (pair) {
+      var assoc = pair[0], feat = pair[1];
+      ['我', '他'].forEach(function (label) {
+        var isMatch = (assoc === 'self' && label === '我')
+          || (assoc === 'other' && label === '他');
+        conds.push({
+          task: 'match',
+          association: assoc,
+          target_value: feat,
+          label_side: 'single',
+          correct_key: isMatch ? 'f' : 'j',
+          left_label: label,          // 单一标签放在 left_label，右侧留空
+          right_label: '',
+          single_label: label,
+          is_match: isMatch,
+          match_mode: true,
+          majority_shape: isShape ? feat : 'circle',
+          shape_prop: shapeProp,
+          majority_color: isShape ? 'red' : feat,
+          color_prop: colorProp,
+        });
+      });
+    });
+    return conds;
+  }
+
   /** py: stim_code = 100 + 8*task + 4*assoc + 2*target + side */
   function stimCode(task, association, targetValue, side) {
     return 100 + 8 * TASK_IDX[task]
       + 4 * (association === 'self' ? 0 : 1)
       + 2 * TARGET_BIT[targetValue]
       + (side === 'left' ? 0 : 1);
+  }
+
+  /** 匹配任务刺激码：200 + 4*assoc + 2*label（我=0 / 他=1），共 200/202/204/206 */
+  function matchStimCode(association, label) {
+    return Config.MATCH_STIM_CODE_BASE
+      + 4 * (association === 'self' ? 0 : 1)
+      + 2 * (label === '我' ? 0 : 1);
   }
 
   // ---------- 可复现随机数（mulberry32） ----------
@@ -189,21 +234,43 @@
   }
 
   /**
-   * 每个 block 里 8 格各自出现的次数（长度 8 的数组）。
-   *
-   * 每格总共 TRAIN_REPS = 13 遍，拆到 2 个 block 只能是 6 + 7。
-   * conds 中索引 i%4 ∈ {0,3} 的 4 个格子在 block1 拿 7 次、block2 拿 6 次，
-   * 其余 4 个格子反过来。conds 的构造顺序保证这 4 个格子里 self / other 各 2 个，
-   * 于是每个 block 内 self / other 各 26 trial，两个 block 合计各 52；
-   * 两个 block 各 4×7 + 4×6 = 52 trial，每格合计仍是 13。
+   * 第 1 天匹配任务 2 组；第 2-5 天 3 组（选择任务始终 TRAIN_BLOCKS = 2）。
    */
-  function blockCounts(conds, blockIdx) {
-    var base = Math.floor(Config.TRAIN_REPS / 2);        // 6
-    var plus = Config.TRAIN_REPS - base;                 // 7
+  function matchBlocksFor(day) {
+    return (day >= 2 && day <= 5) ? Config.MATCH_BLOCKS_DAY2_5 : Config.MATCH_BLOCKS;
+  }
+
+  /**
+   * 每个 block 里各格各自出现的次数（长度 = conds.length 的数组）。
+   *
+   * 2 个 block（选择任务 / 第 1 天匹配）：沿用原有 6/7 交叉平衡——
+   * 每格总共 reps 遍，拆成 base=floor(reps/2) 与 plus=reps-base；
+   * conds 中索引 i%4 ∈ {0,3} 的 4 个格子在 block1 拿 plus、block2 拿 base，
+   * 其余反过来。于是每块恰 52 trial，每格合计仍是 reps。
+   *
+   * nBlocks ≠ 2（第 2-5 天匹配的 3 组）：把每格 reps 遍尽量均分到各块，
+   * 余数按格子索引轮换分配到不同块，保证各块 trial 数仍是 4×13 = 52。
+   */
+  function blockCounts(conds, blockIdx, reps, nBlocks) {
+    reps = reps === undefined ? Config.TRAIN_REPS : reps;
+    nBlocks = nBlocks === undefined ? Config.TRAIN_BLOCKS : nBlocks;
+    if (nBlocks === 2) {
+      var base2 = Math.floor(reps / 2);      // 选择任务 6；匹配任务 13
+      var plus = reps - base2;               // 选择任务 7；匹配任务 13
+      return conds.map(function (c, i) {
+        var extraOnFirst = (i % 4 === 0 || i % 4 === 3);
+        var hasExtra = blockIdx === 0 ? extraOnFirst : !extraOnFirst;
+        return hasExtra ? plus : base2;
+      });
+    }
+    var base = Math.floor(reps / nBlocks);
+    var rem = reps - base * nBlocks;
     return conds.map(function (c, i) {
-      var extraOnFirst = (i % 4 === 0 || i % 4 === 3);
-      var hasExtra = blockIdx === 0 ? extraOnFirst : !extraOnFirst;
-      return hasExtra ? plus : base;
+      var extra = 0;
+      for (var k = 0; k < rem; k++) {
+        if ((blockIdx - (i + k) % nBlocks + nBlocks) % nBlocks === 0) { extra += 1; }
+      }
+      return base + extra;
     });
   }
 
@@ -233,26 +300,39 @@
   }
 
   /**
-   * 生成一整天（3 任务 × 2 block × 52 trial = 312）的完整试次计划。
-   * 与 py 的顺序一致：任务 1 → 该任务各 trial 依次取 ITI/注视点抖动
-   * → 任务 2 → ……（共用同一随机流）；py 的单 block 在这里按 6/7 拆成两块。
+   * 生成一整天的完整试次计划。
+   *   第 1 天：匹配任务(2 组) → 3 个选择任务(各 2 组)，4×2×52 = 416 trial。
+   *   第 2-5 天：只做匹配任务，3 组 × 52 = 156 trial。
+   * 每格每块 13 遍（选择任务 6/7 交叉平衡、两块合计 13）；
+   * 其它字段（ITI/注视点抖动、seed、stim_code 公式）保持不变。
    */
   function buildTrainingPlan(id, day, sex) {
     if (Config.TRAIN_BLOCKS !== 2) {
       throw new Error('blockCounts 的交叉平衡只支持 2 个 block');
     }
+    var matchBlocks = matchBlocksFor(day);
     var group = groupInfo(id, sex);
-    var tasks = taskOrderFor(id, day);
+    // 第 1 天先匹配、再做 3 个选择任务；其余天只有匹配。
+    var tasks = (day === 1)
+      ? ['match'].concat(taskOrderFor(id, day))
+      : ['match'];
     var seed = id * 100 + day;             // py: seed = subject_id * 100 + day
     var rng = makeRng(seed);
     var trials = [];
     var trialGlobal = 0;
 
     tasks.forEach(function (task, taskIdx) {
-      var conds = buildTaskConditions(
-        task, group, Config.TRAIN_SHAPE_PROP, Config.TRAIN_COLOR_PROP);
-      for (var b = 0; b < Config.TRAIN_BLOCKS; b++) {
-        var seq = buildBlockSeq(conds, blockCounts(conds, b), rng);
+      var isMatch = task === 'match';
+      var conds = isMatch
+        ? buildMatchConditions(
+            group, Config.MATCH_SHAPE_PROP, Config.MATCH_COLOR_PROP)
+        : buildTaskConditions(
+            task, group, Config.TRAIN_SHAPE_PROP, Config.TRAIN_COLOR_PROP);
+      var nBlocks = isMatch ? matchBlocks : Config.TRAIN_BLOCKS;
+      var reps = isMatch
+        ? Config.MATCH_REPS_PER_BLOCK * nBlocks : Config.TRAIN_REPS;
+      for (var b = 0; b < nBlocks; b++) {
+        var seq = buildBlockSeq(conds, blockCounts(conds, b, reps, nBlocks), rng);
         seq.forEach(function (cond, k) {
           var iti = randInt(rng, Config.ITI_MS[0], Config.ITI_MS[1]);
           var fix = randInt(rng, Config.FIXATION_MS[0], Config.FIXATION_MS[1]);
@@ -267,8 +347,10 @@
             trial_in_block: k + 1,
             trial_global: trialGlobal,
             cond: cond,
-            stim_code: stimCode(task, cond.association,
-                                cond.target_value, cond.label_side),
+            stim_code: isMatch
+              ? matchStimCode(cond.association, cond.single_label)
+              : stimCode(task, cond.association,
+                         cond.target_value, cond.label_side),
             iti_ms: iti,
             fix_ms: fix,
             seed: seed,
@@ -279,19 +361,23 @@
       }
     });
 
-    return { group: group, tasks: tasks, seed: seed, trials: trials };
+    return { group: group, tasks: tasks, seed: seed,
+             match_blocks: matchBlocks, trials: trials };
   }
 
   Object.assign(SPE, {
+    matchBlocksFor: matchBlocksFor,
     TASK_ORDERS: TASK_ORDERS,
     DIM_VALUES: DIM_VALUES,
     groupInfo: groupInfo,
     taskOrderFor: taskOrderFor,
     buildTaskConditions: buildTaskConditions,
+    buildMatchConditions: buildMatchConditions,
     blockCounts: blockCounts,
     buildBlockSeq: buildBlockSeq,
     buildTrainingPlan: buildTrainingPlan,
     stimCode: stimCode,
+    matchStimCode: matchStimCode,
     makeRng: makeRng,
     shuffledReps: shuffledReps,
     randInt: randInt,

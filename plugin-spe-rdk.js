@@ -89,8 +89,14 @@ var jsPsychSpeRdk = (function (jspsych) {
         setFont(sizes.fontLabel, true);
         ctx.fillStyle = '#fff';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(cond.left_label, cx - sizes.labelX, cy + labelY);
-        ctx.fillText(cond.right_label, cx + sizes.labelX, cy + labelY);
+        if (cond.match_mode) {
+          // 匹配任务：只在孔径下方居中显示一个「我 / 他」标签；
+          // F = 匹配、J = 不匹配（correct_key 已在条件里按此规则写好）。
+          ctx.fillText(cond.single_label, cx, cy + labelY);
+        } else {
+          ctx.fillText(cond.left_label, cx - sizes.labelX, cy + labelY);
+          ctx.fillText(cond.right_label, cx + sizes.labelX, cy + labelY);
+        }
       }
       function drawStimulus(dots) {
         clear();
@@ -297,7 +303,8 @@ var jsPsychSpeRdk = (function (jspsych) {
       function currentFbType() {
         var timedOut = respKey === null;
         var rt = respKey === null ? null : respAbs - stimOnset;
-        if (timedOut) { return 'tooslow'; }
+        // 不限时；超时或 RT 超过 3 s 一律反馈「太慢!」（优先于对错/太快）。
+        if (timedOut || rt > Config.TOO_SLOW_MS) { return 'tooslow'; }
         if (rt < Config.TOO_FAST_MS) { return 'toofast'; }
         if (respKey === cond.correct_key) { return 'correct'; }
         return 'wrong';

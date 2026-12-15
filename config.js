@@ -55,19 +55,33 @@
     KEYS_QUIET_MS: 200,
     KEYS_QUIET_TIMEOUT_MS: 2000,     // py: KEYS_QUIET_TIMEOUT_S = 2.0
     TOO_FAST_MS: 250,
+    TOO_SLOW_MS: 3000,               // py: TOO_SLOW_MS；RT 超过 3 s 反馈「太慢!」（不限时）
     FEEDBACK_MS: 500,                // py: FEEDBACK_MS = 0.5 (秒)
     END_MS: 5000,                    // 结束屏：空格或 5 秒
     RESPONSE_DEADLINE_MS: null,      // py: RESPONSE_DEADLINE_S = None（不限时）
 
     // ---------- 训练结构（py: 3 任务 × 8 格 × 13） ----------
-    TRAIN_SHAPE_PROP: 0.70,
-    TRAIN_COLOR_PROP: 0.53,
+    TRAIN_SHAPE_PROP: 0.65,
+    TRAIN_COLOR_PROP: 0.55,
     TRAIN_REPS: 13,
-    // 线上训练新增：每任务拆成 2 个 block，各 52 trial（8 格 × 6/7 交叉平衡，
-    // 合计仍是每格 13 遍、104 trial/任务、312 trial/天）。
+    // 线上训练新增：每任务拆成 2 个 block，各 52 trial。
+    // 选择任务 8 格 × 6/7 交叉平衡 = 每格 13 遍；匹配任务 4 格 × 13/13 = 每格 26 遍。
+    // 第 1 天：匹配(2组) + 3 选择各 2 组 = 416 trial；第 2-5 天：仅匹配 3 组 = 156。
     // py 训练脚本仍是单 block；正式 EEG 阶段本身是每任务 2 block。
     TRAIN_BLOCKS: 2,
     N_TASKS: 3,
+    // 匹配任务：4 格（association self/other × 标签 我/他），每格每块 13 遍
+    // = 52 trial/组。第 1 天先做匹配再做 3 个选择任务；第 2-5 天只做匹配。
+    // 第 1 天 2 组（与 3 个选择任务一起）；第 2-5 天 3 组（156 trial）。
+    MATCH_REPS: 26,                // 2 组时每格总遍数（= MATCH_REPS_PER_BLOCK × 2）
+    MATCH_REPS_PER_BLOCK: 13,      // 4 格 × 13 = 52 trial/组
+    MATCH_BLOCKS: 2,               // 第 1 天匹配任务的组数
+    MATCH_BLOCKS_DAY2_5: 3,        // 第 2-5 天匹配任务完成 3 组
+    MATCH_STIM_CODE_BASE: 200,   // 匹配任务刺激码 200/202/204/206，与 100-123 的选择任务区分
+    // 匹配任务多数比例：与 3 个选择任务统一为形状 0.65 / 颜色 0.55（全程固定，无自适应）。
+    // 拆分常量是为了日后可单独调整两类任务；当前取值与 TRAIN_* 相同。
+    MATCH_SHAPE_PROP: 0.65,
+    MATCH_COLOR_PROP: 0.55,
     SHAPE_GROUP_ID_MAX: 40,
     ID_MIN: 1, ID_MAX: 80,
     DAY_MIN: 1, DAY_MAX: 5,
