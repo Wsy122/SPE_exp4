@@ -55,7 +55,7 @@
     KEYS_QUIET_MS: 200,
     KEYS_QUIET_TIMEOUT_MS: 2000,     // py: KEYS_QUIET_TIMEOUT_S = 2.0
     TOO_FAST_MS: 250,
-    TOO_SLOW_MS: 3000,               // py: TOO_SLOW_MS；RT 超过 3 s 反馈「太慢!」（不限时）
+    TOO_SLOW_MS: 3000,               // py: TOO_SLOW_MS；RT 超过 3 s 反馈「太慢！（回答正确/错误）」（不限时）
     FEEDBACK_MS: 500,                // py: FEEDBACK_MS = 0.5 (秒)
     END_MS: 5000,                    // 结束屏：空格或 5 秒
     RESPONSE_DEADLINE_MS: null,      // py: RESPONSE_DEADLINE_S = None（不限时）

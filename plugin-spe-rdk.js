@@ -119,13 +119,19 @@ var jsPsychSpeRdk = (function (jspsych) {
         ctx.restore();
         drawLabels();
       }
-      function drawFeedback(type) {
+      function feedbackText(type, answered, correct) {
+        var base = FEEDBACK_META[type][0];
+        // py: 太慢反馈同时告知该回答的对错（无回答时不追加）。
+        if (type !== 'tooslow' || !answered) { return base; }
+        return base + '（回答' + (correct ? '正确' : '错误') + '）';
+      }
+      function drawFeedback(type, answered, correct) {
         var m = FEEDBACK_META[type];
         clear();
         setFont(sizes.fontFeedback, false);   // py: 反馈不加粗
         ctx.fillStyle = m[1];
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(m[0], cx, cy);
+        ctx.fillText(feedbackText(type, answered, correct), cx, cy);
       }
 
       // ---------- 点阵（移植 RDKStim.__init__） ----------
@@ -190,7 +196,7 @@ var jsPsychSpeRdk = (function (jspsych) {
         correct: ['正确!', Config.COLOR_FEEDBACK_GREEN],
         wrong: ['错误!', Config.COLOR_FEEDBACK_RED],
         toofast: ['太快!', Config.COLOR_FEEDBACK_YELLOW],
-        tooslow: ['太慢!', Config.COLOR_FEEDBACK_YELLOW],
+        tooslow: ['太慢！', Config.COLOR_FEEDBACK_YELLOW],
       };
 
       var phase = 'iti';
@@ -283,7 +289,8 @@ var jsPsychSpeRdk = (function (jspsych) {
             if (!trial.feedback) { finishTrial(); return; }
             phase = 'feedback';
             feedbackStart = performance.now();
-            drawFeedback(currentFbType());
+            drawFeedback(currentFbType(), respKey !== null,
+                         respKey !== null && respKey === cond.correct_key);
             rafId = requestAnimationFrame(tick);
             return;
           }
@@ -303,7 +310,7 @@ var jsPsychSpeRdk = (function (jspsych) {
       function currentFbType() {
         var timedOut = respKey === null;
         var rt = respKey === null ? null : respAbs - stimOnset;
-        // 不限时；超时或 RT 超过 3 s 一律反馈「太慢!」（优先于对错/太快）。
+        // 不限时；超时或 RT 超过 3 s 一律反馈「太慢！（回答正确/错误）」（优先于对错/太快）。
         if (timedOut || rt > Config.TOO_SLOW_MS) { return 'tooslow'; }
         if (rt < Config.TOO_FAST_MS) { return 'toofast'; }
         if (respKey === cond.correct_key) { return 'correct'; }

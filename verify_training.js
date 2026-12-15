@@ -442,14 +442,20 @@ check('匹配与选择任务多数比例统一为形状 0.65 / 颜色 0.55',
             return t.cond.shape_prop === 0.65 && t.cond.color_prop === 0.55;
           });
       })());
-check('RT > 3 s 反馈「太慢!」：训练插件与 EEG 正式实验口径一致',
+check('RT > 3 s 反馈「太慢！（回答正确/错误）」：训练插件与 EEG 正式实验口径一致',
       (function () {
         const plugin = read(path.join(ROOT, 'plugin-spe-rdk.js'));
         const pyRdk = read(path.join(EEG, 'spe_rdk.py'));
         const pyTasks2 = pyTasks;
         return Config.TOO_SLOW_MS === 3000
           && plugin.indexOf('if (timedOut || rt > Config.TOO_SLOW_MS)') !== -1
-          && plugin.indexOf("tooslow: ['太慢!'") !== -1
+          && plugin.indexOf("tooslow: ['太慢！'") !== -1
+          && plugin.indexOf("'（回答' + (correct ? '正确' : '错误') + '）'") !== -1
+          && plugin.indexOf('drawFeedback(currentFbType(), respKey !== null,') !== -1
+          && pyCommon.indexOf('"tooslow": ("太慢！"') !== -1
+          && pyCommon.indexOf('（回答正确）') !== -1
+          && pyCommon.indexOf('def show_feedback(ctx, fb_type, duration_s=None, correct=None)') !== -1
+          && pyRdk.indexOf('correct=(None if timed_out else correct)') !== -1
           && pyRdk.indexOf('or (feedback == "tooslow_only" and fb_type == "tooslow")') !== -1
           && pyRdk.indexOf('too_slow = (not timed_out) and rt_ms > cfg.TOO_SLOW_MS') !== -1
           && pyTasks2.indexOf('feedback="tooslow_only"') !== -1
