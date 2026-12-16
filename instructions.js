@@ -105,11 +105,19 @@
     return '接下来是：' + taskTitle(task, group) + '\n' + body;
   }
 
+  /** 欢迎屏里的组数文案，取自 matchBlocksFor，避免与实际分块数脱节。 */
+  function matchGroupLabel(day) {
+    var n = (typeof SPE.matchBlocksFor === 'function')
+      ? SPE.matchBlocksFor(day) : 4;
+    var cn = { 2: '两', 3: '三', 4: '四' };
+    return '共' + (cn[n] || n) + '组';
+  }
+
   function trainWelcome(day) {
     var scope = day === 1
       ? '今天的训练先完成匹配任务，再完成三项选择任务，每项任务结束后都可以休息。'
-      : (day >= 2
-        ? '今天的训练只包含匹配任务，共四组，完成后即可结束。'
+      : (day >= 2 && day <= 5
+        ? '今天的训练只包含匹配任务，' + matchGroupLabel(day) + '，完成后即可结束。'
         : '今天的训练只包含匹配任务，完成后即可结束。');
     return '欢迎参加本次训练（第 ' + day + ' 天）\n'
       + scope + '\n'
