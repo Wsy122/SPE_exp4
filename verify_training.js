@@ -132,13 +132,13 @@ check('TRIAL_FIELDS 42 列与 index.html 常量一致',
       (pyCommon.match(/TRIAL_FIELDS = \[([\s\S]*?)\]/) || [])[1]
         .match(/"[a-z_]+"/g).length === 42
       && inlineScripts[0].indexOf("'marker_backend', 'note'") !== -1);
-check('训练文案：欢迎屏按天区分范围（第 1 天匹配+3 选择，第 2-5 天仅匹配且共三组）',
+check('训练文案：欢迎屏按天区分范围（第 1 天匹配+3 选择，第 2-5 天仅匹配且共四组）',
       SPE.trainWelcome(1).indexOf('先完成匹配任务，再完成三项选择任务') !== -1
       && [2, 3, 4, 5].every(function (d) {
-        return SPE.trainWelcome(d).indexOf('只包含匹配任务，共三组') !== -1
+        return SPE.trainWelcome(d).indexOf('只包含匹配任务，共四组') !== -1
           && SPE.trainWelcome(d).indexOf('三项选择任务') === -1;
       })
-      && SPE.trainWelcome(1).indexOf('共三组') === -1
+      && SPE.trainWelcome(1).indexOf('共四组') === -1
       && pyTasks.indexOf('您已完成今天的训练，按下空格或 5 秒后自动退出') !== -1);
 check('训练结束屏：提示下载完数据后关闭页面，且进入该屏即导出数据',
       SPE.TEXT_END_TRAINING === '今天的训练结束，请下载完数据后关闭页面'
@@ -169,8 +169,8 @@ function cellKey(c) {
       const isDay1 = day === 1;
       const plan = SPE.buildTrainingPlan(id, day, sex);
       const T = plan.trials;
-      const matchBlocks = SPE.matchBlocksFor(day);       // 第 1 天 2 组；第 2-5 天 3 组
-      const wantN = isDay1 ? 416 : 156;                 // 第 2-5 天 3×52 = 156
+      const matchBlocks = SPE.matchBlocksFor(day);       // 第 1 天 2 组；第 2-5 天 4 组
+      const wantN = isDay1 ? 416 : 208;                 // 第 2-5 天 4×52 = 208
       const wantTasks = isDay1 ? 4 : 1;
       if (T.length !== wantN) { allOk = false; why += ' id=' + id + ' day=' + day + ' n=' + T.length; }
       if (plan.tasks.length !== wantTasks ||
@@ -181,7 +181,7 @@ function cellKey(c) {
         const wantTail = SPE.taskOrderFor(id, day).slice().sort();
         if (tail.join() !== wantTail.join()) { allOk = false; why += ' choice task order'; }
       }
-      // 选择任务 2 组 × 52；匹配任务第 1 天 2 组、第 2-5 天 3 组，每组 52。
+      // 选择任务 2 组 × 52；匹配任务第 1 天 2 组、第 2-5 天 4 组，每组 52。
       for (let ti = 1; ti <= wantTasks; ti++) {
         const taskTrials = T.filter(function (t) { return t.task_index === ti; });
         const task = taskTrials[0].task;
@@ -249,7 +249,7 @@ function cellKey(c) {
     }
   });
 });
-check('60 组 (ID×性别×天)：第1天 416（匹配2组+3选择各2组）、第2-5天 156（匹配3组）；每块 52，匹配每格 13/块、选择每格 6或7/块',
+check('60 组 (ID×性别×天)：第1天 416（匹配2组+3选择各2组）、第2-5天 208（匹配4组）；每块 52，匹配每格 13/块、选择每格 6或7/块',
       allOk, why.trim());
 check('匹配任务无准确率门槛（不像实验3有 90% 达标循环）',
       SPE.buildTrainingPlan(12, 1, 'M').trials.every(function (t) {
@@ -332,15 +332,15 @@ const fbPageSrc = htmlSrc.slice(htmlSrc.indexOf('function blockFeedbackPage'),
 check('RDK 数据行的 block 取自 meta（不再硬编码为 1）',
       rdkSrc.indexOf('block: meta.block') !== -1
       && !/block:\s*1\s*,/.test(rdkSrc));
-check('timeline 按任务分组（第2-5天匹配3组），每个 block 后插一个反馈屏',
+check('timeline 按任务分组（第2-5天匹配4组），每个 block 后插一个反馈屏',
       htmlSrc.indexOf("var nBlocks = task === 'match' ? plan.match_blocks : Config.TRAIN_BLOCKS;") !== -1
       && htmlSrc.indexOf('for (var b = 1; b <= nBlocks; b++)') !== -1
       && htmlSrc.indexOf('return t.block === blockNo') !== -1
       && htmlSrc.indexOf('timeline.push(blockFeedbackPage(task, blockNo, nBlocks))') !== -1
       && htmlSrc.indexOf('block: t.block, trial_in_block: t.trial_in_block') !== -1
       && SPE.matchBlocksFor(1) === 2
-      && SPE.matchBlocksFor(2) === 3
-      && SPE.matchBlocksFor(4) === 3);
+      && SPE.matchBlocksFor(2) === 4
+      && SPE.matchBlocksFor(4) === 4);
 check('反馈屏不限时、必须按空格继续',
       fbPageSrc.indexOf('duration') === -1
       && htmlSrc.indexOf("choices: [' ']") !== -1
@@ -390,20 +390,20 @@ check('blockCounts 匹配任务：4 格每块各 13、两块合计 26',
           && c1.every(function (n, i) { return n + c2[i] === Config.MATCH_REPS; })
           && c1.reduce(function (a, b) { return a + b; }, 0) === 52;
       })());
-check('第 2-5 天匹配 3 组：每组 52、每格每块 13、每格合计 39（第 1 天仍 2 组）',
+check('第 2-5 天匹配 4 组：每组 52、每格每块 13、每格合计 52（第 1 天仍 2 组）',
       (function () {
         const conds = SPE.buildMatchConditions(
           SPE.groupInfo(12, 'M'), Config.MATCH_SHAPE_PROP, Config.MATCH_COLOR_PROP);
         const reps = Config.MATCH_REPS_PER_BLOCK * Config.MATCH_BLOCKS_DAY2_5;
-        const cs = [0, 1, 2].map(function (b) {
+        const cs = [0, 1, 2, 3].map(function (b) {
           return SPE.blockCounts(conds, b, reps, Config.MATCH_BLOCKS_DAY2_5);
         });
-        return Config.MATCH_BLOCKS === 2 && Config.MATCH_BLOCKS_DAY2_5 === 3
+        return Config.MATCH_BLOCKS === 2 && Config.MATCH_BLOCKS_DAY2_5 === 4
           && SPE.matchBlocksFor(1) === 2
           && [2, 3, 4, 5].every(function (d) {
-            return SPE.matchBlocksFor(d) === 3
-              && SPE.buildTrainingPlan(12, d, 'M').trials.length === 156
-              && SPE.buildTrainingPlan(12, d, 'M').match_blocks === 3;
+            return SPE.matchBlocksFor(d) === 4
+              && SPE.buildTrainingPlan(12, d, 'M').trials.length === 208
+              && SPE.buildTrainingPlan(12, d, 'M').match_blocks === 4;
           })
           && SPE.buildTrainingPlan(12, 1, 'M').trials.length === 416
           && cs.every(function (c) {
@@ -411,7 +411,7 @@ check('第 2-5 天匹配 3 组：每组 52、每格每块 13、每格合计 39�
               && c.reduce(function (a, b) { return a + b; }, 0) === 52;
           })
           && conds.every(function (c, i) {
-            return cs[0][i] + cs[1][i] + cs[2][i] === reps;
+            return cs.reduce(function (a, c2) { return a + c2[i]; }, 0) === reps;
           });
       })());
 check('匹配任务条件：4 格 = association × 标签，F/J 与 match 一致',

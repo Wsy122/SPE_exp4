@@ -12,7 +12,7 @@
  * 线上训练另有一处流程差异：每任务拆成 TRAIN_BLOCKS = 2 个 block（各 52 trial），
  * 每个 block 结束显示该组正确率与平均反应时。选择任务用 6/7 交叉平衡（每格 13 遍）；
  * 匹配任务 4 格各 13/块。第 1 天先匹配再 3 选择 = 416 trial（匹配 2 组），
- * 第 2-5 天仅匹配 3 组 = 156 trial（见 blockCounts / buildTrainingPlan）。
+ * 第 2-5 天仅匹配 4 组 = 208 trial（见 blockCounts / buildTrainingPlan）。
  */
 (function (root) {
   'use strict';
@@ -234,7 +234,7 @@
   }
 
   /**
-   * 第 1 天匹配任务 2 组；第 2-5 天 3 组（选择任务始终 TRAIN_BLOCKS = 2）。
+   * 第 1 天匹配任务 2 组；第 2-5 天 4 组（选择任务始终 TRAIN_BLOCKS = 2）。
    */
   function matchBlocksFor(day) {
     return (day >= 2 && day <= 5) ? Config.MATCH_BLOCKS_DAY2_5 : Config.MATCH_BLOCKS;
@@ -248,7 +248,7 @@
    * conds 中索引 i%4 ∈ {0,3} 的 4 个格子在 block1 拿 plus、block2 拿 base，
    * 其余反过来。于是每块恰 52 trial，每格合计仍是 reps。
    *
-   * nBlocks ≠ 2（第 2-5 天匹配的 3 组）：把每格 reps 遍尽量均分到各块，
+   * nBlocks ≠ 2（第 2-5 天匹配的 4 组）：把每格 reps 遍尽量均分到各块，
    * 余数按格子索引轮换分配到不同块，保证各块 trial 数仍是 4×13 = 52。
    */
   function blockCounts(conds, blockIdx, reps, nBlocks) {
@@ -302,7 +302,7 @@
   /**
    * 生成一整天的完整试次计划。
    *   第 1 天：匹配任务(2 组) → 3 个选择任务(各 2 组)，4×2×52 = 416 trial。
-   *   第 2-5 天：只做匹配任务，3 组 × 52 = 156 trial。
+   *   第 2-5 天：只做匹配任务，4 组 × 52 = 208 trial。
    * 每格每块 13 遍（选择任务 6/7 交叉平衡、两块合计 13）；
    * 其它字段（ITI/注视点抖动、seed、stim_code 公式）保持不变。
    */
