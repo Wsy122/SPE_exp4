@@ -73,19 +73,21 @@
    * 判断「散点图的多数特征与下方文字标签是否匹配」：匹配按 F，不匹配按 J。
    * 「他/她」按本次自报性别动态生成，与身份任务同一口径。
    */
+  /** 自我特征的单字简写，用于指导语括号里的具体例子（圆/方/蓝/红）。 */
+  var FEAT_SHORT = { circle: '圆', square: '方', blue: '蓝', red: '红' };
+
   function matchInstructionText(group) {
     var p = group.pronoun;
-    var names = featNames(group);
-    var line1 = group.assoc_dim === 'shape'
-      ? ('大多数点为' + names[0] + '代表您自己，为' + names[1] + '代表他人。')
-      : ('整体颜色为' + names[0] + '代表您自己，为' + names[1] + '代表他人。');
+    var names = featNames(group);       // [自我特征全称, 他人特征全称]
+    var selfShort = FEAT_SHORT[group.self_feat];
+    var line1 = '其中大多数为' + names[0] + '代表您自己，为' + names[1] + '代表他人。';
     var dim = group.assoc_dim === 'shape' ? '形状' : '颜色';
     return '接下来是：匹配任务\n'
-      + '屏幕上会呈现运动的彩色圆点，\n'
+      + '屏幕上会呈现运动的彩色点，其中一部分颜色为蓝色，一部分为红色；一部分形状为圆形，一部分为方形。\n'
       + line1 + '\n'
       + '散点图下方会显示"我"或"' + p + '"的文字标签。\n'
       + '您需要判断散点图的主要' + dim + '与文字标签是否匹配\n'
-      + '- 若匹配（如多数为自我特征且标签为"我"），请按 F 键\n'
+      + '- 若匹配（如多数为' + selfShort + '且标签为"我"），请按 F 键\n'
       + '- 若不匹配，请按 J 键\n'
       + '请尽可能又快又准地做出反应\n'
       + '每个试次结束后都会显示判断正确与否\n'
@@ -109,7 +111,7 @@
   function matchGroupLabel(day) {
     var n = (typeof SPE.matchBlocksFor === 'function')
       ? SPE.matchBlocksFor(day) : 4;
-    var cn = { 2: '两', 3: '三', 4: '四' };
+    var cn = { 2: '两', 3: '三', 4: '四', 6: '六' };
     return '共' + (cn[n] || n) + '组';
   }
 
